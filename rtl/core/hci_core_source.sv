@@ -186,7 +186,7 @@ module hci_core_source
   logic [DATA_WIDTH-1:0] stream_data_aligned;
 
   logic stream_cnt_en, stream_cnt_clr;
-  logic [TRANS_CNT-1:0] stream_cnt_d, stream_cnt_q;
+  logic [TRANS_CNT-1:0] stream_cnt_d, stream_cnt_q, stream_cnt_mid_q;
 
   // this is simply exploiting the fact that we can make a wider data access than strictly necessary!
   assign stream_data_misaligned = tcdm.r_valid ? tcdm.r_data : stream_data_q; // is this strictly necessary to keep the HWPE-Stream protocol? or can be avoided with a FIFO q?
@@ -337,12 +337,13 @@ module hci_core_source
 
   always_ff @(posedge clk_i or negedge rst_ni)
   begin
-    if(~rst_ni)
+    if(~rst_ni) begin
       stream_cnt_q <= '0;
-    else if(clear_i | stream_cnt_clr)
+    end else if(clear_i | stream_cnt_clr) begin
       stream_cnt_q <= '0;
-    else if(enable_i & stream_cnt_en)
+    end else if(enable_i & stream_cnt_en) begin
       stream_cnt_q <= stream_cnt_d;
+    end
   end
   assign stream_cnt_d = stream_cnt_q + 1;
 

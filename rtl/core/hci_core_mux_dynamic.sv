@@ -53,7 +53,8 @@ module hci_core_mux_dynamic
 #(
   parameter int unsigned NB_IN_CHAN  = 2,
   parameter int unsigned NB_OUT_CHAN = 1,
-  parameter hci_size_parameter_t `HCI_SIZE_PARAM(in) = '0
+  parameter hci_size_parameter_t `HCI_SIZE_PARAM(in) = '0,
+  parameter bit MULTICYCLE_SUPPORT = 1'b0
 )
 (
   input  logic            clk_i,
@@ -116,6 +117,17 @@ module hci_core_mux_dynamic
   logic [NB_OUT_CHAN-1:0][$clog2(NB_IN_CHAN/NB_OUT_CHAN)-1:0]                             winner_d;
   logic [NB_OUT_CHAN-1:0][$clog2(NB_IN_CHAN/NB_OUT_CHAN)-1:0]                             winner_q;
   logic [NB_OUT_CHAN-1:0]                                                                 out_req_q;
+  logic [NB_OUT_CHAN-1:0][$clog2(NB_IN_CHAN/NB_OUT_CHAN)-1:0]                             winner_mid_q;
+  logic [NB_OUT_CHAN-1:0]                                                                 out_req_mid_q;
+  logic [NB_OUT_CHAN-1:0][$clog2(NB_IN_CHAN/NB_OUT_CHAN)-1:0]                             winner_mid_2_q;
+  logic [NB_OUT_CHAN-1:0]                                                                 out_req_mid_2_q;
+  logic [NB_OUT_CHAN-1:0][$clog2(NB_IN_CHAN/NB_OUT_CHAN)-1:0]                             winner_mid_3_q;
+  logic [NB_OUT_CHAN-1:0]                                                                 out_req_mid_3_q;
+  logic [NB_OUT_CHAN-1:0]                                                                 out_req_fifo_full;
+  logic [NB_OUT_CHAN-1:0]                                                                 out_req_fifo_empty;
+  logic [NB_OUT_CHAN-1:0]                                                                 winner_fifo_full;
+  logic [NB_OUT_CHAN-1:0]                                                                 winner_fifo_empty;
+
 
   logic s_rr_counter_reg_en;
   assign s_rr_counter_reg_en = (|out_req) & (|out_gnt) & (|(in_req & ~in_gnt));
@@ -215,20 +227,80 @@ module hci_core_mux_dynamic
         out_ecc  [i] = in_ecc  [winner_d[i]*NB_OUT_CHAN+i];
       end
 
-      always_ff @(posedge clk_i or negedge rst_ni)
-      begin : wta_resp_reg
-        if(rst_ni == 1'b0) begin
-          winner_q  [i] <= '0;
-          out_req_q [i] <= 1'b0;
+      if (MULTICYCLE_SUPPORT == 0) begin
+
+        always_ff @(posedge clk_i or negedge rst_ni)
+        begin : wta_resp_reg
+          if(rst_ni == 1'b0) begin
+            winner_q  [i] <= '0;
+            out_req_q [i] <= 1'b0;
+            winner_mid_q  [i] <= '0;
+            out_req_mid_q [i] <= 1'b0;
+            winner_mid_2_q  [i] <= '0;
+            out_req_mid_2_q [i] <= 1'b0;
+            winner_mid_3_q  [i] <= '0;
+            out_req_mid_3_q [i] <= 1'b0;
+          end
+          else if(clear_i == 1'b1) begin
+            winner_q  [i] <= '0;
+            out_req_q [i] <= 1'b0;
+            winner_mid_q  [i] <= '0;
+            out_req_mid_q [i] <= 1'b0;
+            winner_mid_2_q  [i] <= '0;
+            out_req_mid_2_q [i] <= 1'b0;
+            winner_mid_3_q  [i] <= '0;
+            out_req_mid_3_q [i] <= 1'b0;
+          end
+          else begin
+            winner_mid_q  [i] <= winner_d [i];
+            out_req_mid_q [i] <= out_req  [i];
+            winner_mid_2_q  [i] <= winner_mid_q [i];
+            out_req_mid_2_q [i] <= out_req_mid_q  [i];
+            winner_mid_3_q  [i] <= winner_mid_2_q [i];
+            out_req_mid_3_q [i] <= out_req_mid_2_q  [i];
+            winner_q  [i] <= winner_mid_3_q [i];
+            out_req_q [i] <= out_req_mid_3_q  [i];
+          end
         end
-        else if(clear_i == 1'b1) begin
-          winner_q  [i] <= '0;
-          out_req_q [i] <= 1'b0;
-        end
-        else begin
-          winner_q  [i] <= winner_d [i];
-          out_req_q [i] <= out_req  [i];
-        end
+
+      end else begin
+
+
+
+        fifo_v3 #(
+            .FALL_THROUGH(1'b0),
+            .DATA_WIDTH($clog2(NB_IN_CHAN/NB_OUT_CHAN)),
+            .DEPTH(16)
+        ) i_winner_fifo (
+            .clk_i(clk_i),
+            .rst_ni(rst_ni),
+            .flush_i(clear_i),
+            .testmode_i(1'b0),
+            .full_o(winner_fifo_full[i]),
+            .empty_o(winner_fifo_empty[i]),
+            .data_i(winner_d[i]),
+            .push_i(in[1].gnt & in[1].req & !winner_fifo_full[i]),
+            .data_o(winner_q[i]),
+            .pop_i(out_r_valid[i] & !winner_fifo_empty[i])
+        );
+
+        fifo_v3 #(
+            .FALL_THROUGH(1'b0),
+            .DATA_WIDTH(1),
+            .DEPTH(16)
+        ) i_out_req_fifo (
+            .clk_i(clk_i),
+            .rst_ni(rst_ni),
+            .flush_i(clear_i),
+            .testmode_i(1'b0),
+            .full_o(out_req_fifo_full[i]),
+            .empty_o(out_req_fifo_empty[i]),
+            .data_i(out_req[i]),
+            .push_i(in[1].gnt & in[1].req & !out_req_fifo_full[i]),
+            .data_o(out_req_q[i]),
+            .pop_i(out_r_valid[i] & !out_req_fifo_empty[i])
+        );
+
       end
 
     end // out_chan_binding
@@ -247,6 +319,7 @@ module hci_core_mux_dynamic
         end
         in_r_data  [winner_q[i]*NB_OUT_CHAN+i] = out_r_data[i];
         in_r_valid [winner_q[i]*NB_OUT_CHAN+i] = out_r_valid[i] & out_req_q[i];
+        //in_r_valid [winner_q[i]*NB_OUT_CHAN+i] = out_r_valid[i];
         in_gnt     [winner_d[i]*NB_OUT_CHAN+i] = out_gnt[i];
         in_r_user  [winner_q[i]*NB_OUT_CHAN+i] = out_r_user[i];
         in_r_id    [winner_q[i]*NB_OUT_CHAN+i] = out_r_id[i];
